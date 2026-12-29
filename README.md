@@ -109,6 +109,9 @@ jobs:
             updated-graphql-codegen
           # Set a custom message to the new commit (optional)
           commit-message: "fix: graphql-codegen"
+          # Enable auto-merge for the pull request (optional)
+          enable-auto-merge: true
+          auto-merge-method: squash
 ```
 
 ## Best practices
@@ -143,25 +146,93 @@ You can update both dependencies and generated files as follows:
    It intentionally exits with the error to prevent auto-merging.
 1. GitHub Actions triggers the workflow against the new commit.
 
+### Auto-merge a pull request securely
+
+You can merge a pull request created by this action without human approval.
+For example, a scheduled workflow updates a file and the pull request is merged automatically.
+
+To do this securely, set up a dedicated GitHub App and repository rulesets as follows:
+
+- Restrict the credentials of the GitHub App to the default branch.
+  This ensures that only the reviewed code can issue the token of the GitHub App.
+  For example,
+  - Store the credentials into the secrets of an environment, and restrict the deployment branches of the environment.
+  - Store the credentials into a cloud secret manager, and restrict the access by the OIDC token of GitHub Actions,
+    such as `repo:OWNER/REPO:ref:refs/heads/main`.
+- Create the head branch with a dedicated prefix, such as `auto-merge/`.
+- Add a ruleset to restrict creation and update of `auto-merge/**` branches.
+  Add the GitHub App to the bypass list.
+  This ensures that nobody else can push a commit to the pull request.
+- Put the pull request approval rule into a separate ruleset.
+  Add the GitHub App to the bypass list with the `exempt` mode.
+  If you choose the `always` mode, auto-merge waits for an approval.
+- Keep the required status checks without bypass.
+
+Here is an example workflow using an environment.
+
+```yaml
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment: auto-merge
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./update-something.sh
+      - id: auto-merge-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.AUTO_MERGE_APP_ID }}
+          private-key: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+      - id: update-generated-files
+        uses: int128/update-generated-files-action@v2
+        with:
+          token: ${{ steps.auto-merge-token.outputs.token }}
+          head-branch-prefix: auto-merge/
+          enable-auto-merge: true
+          auto-merge-method: squash
+```
+
+This action enables auto-merge with the token of the GitHub App.
+A pull request is merged by the user who enabled auto-merge.
+Auto-merge requires "Allow auto-merge" in the repository settings and the required status checks.
+If this action could not enable auto-merge, it shows a warning and continues.
+
 ## Specification
 
 If the last 5 commits were committed by this action, it stops with an error to prevent an infinite loop.
 
 ### Inputs
 
-| Name               | Default        | Description                                              |
-| ------------------ | -------------- | -------------------------------------------------------- |
-| `commit-message`   | \*1            | Commit message                                           |
-| `head-branch-keys` | \*1            | Keys of the head branch name of a pull request to create |
-| `title`            | \*1            | Title of the pull request                                |
-| `body`             | \*1            | Body of the pull request                                 |
-| `draft`            | false          | If true, create a draft pull request                     |
-| `reviewers`        | (optional)     | Request reviewers for the pull request (multiline)       |
-| `labels`           | (optional)     | Add labels to the pull request (multiline)               |
-| `dry-run`          | false          | If true, do not push the changes                         |
-| `token`            | `github.token` | GitHub token                                             |
+These inputs are available on all events.
+
+| Name             | Default        | Description                      |
+| ---------------- | -------------- | -------------------------------- |
+| `commit-message` | \*1            | Commit message                   |
+| `dry-run`        | false          | If true, do not push the changes |
+| `token`          | `github.token` | GitHub token                     |
+
+These inputs are available only on other events (not `pull_request` event),
+because this action creates a pull request only on other events.
+
+| Name                 | Default                    | Description                                                |
+| -------------------- | -------------------------- | ---------------------------------------------------------- |
+| `head-branch-prefix` | `update-generated-files--` | Prefix of the head branch name of a pull request to create |
+| `head-branch-keys`   | \*1                        | Keys of the head branch name of a pull request to create   |
+| `title`              | \*1                        | Title of the pull request                                  |
+| `body`               | \*1                        | Body of the pull request                                   |
+| `draft`              | false                      | If true, create a draft pull request \*2                   |
+| `reviewers`          | (optional)                 | Request reviewers for the pull request (multiline)         |
+| `labels`             | (optional)                 | Add labels to the pull request (multiline)                 |
+| `enable-auto-merge`  | false                      | If true, enable auto-merge on the pull request \*2         |
+| `auto-merge-method`  | `squash`                   | Merge method of auto-merge (`merge`, `squash` or `rebase`) |
 
 \*1: See [action.yaml](action.yaml) for the default value.
+
+\*2: Do not set both `draft` and `enable-auto-merge`.
 
 ### Outputs
 
@@ -171,7 +242,7 @@ If the last 5 commits were committed by this action, it stops with an error to p
 | `pull-request-id`     | Node ID of pull request <sup>\*1</sup> |
 | `pull-request-url`    | URL of pull request <sup>\*1</sup>     |
 
-<sup>\*1</sup>: Available only when this action created a pull request.
+<sup>\*1</sup>: Available only when this action created a pull request on other events.
 
 ### Exit status
 
